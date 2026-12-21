@@ -2467,3 +2467,43 @@ FROM CLAIM_TRANSITIONS
 WHERE NEW_CAUSE = 'HAIL'
 GROUP BY 1
 ORDER BY 1;
+
+
+----------------------------------------------------------
+/* Diagnostic only. Does not modify the existing combined SQL or Pending logic.
+   Compare source opening activity with original-open event counts for 2026-08-01
+   through 2026-08-06. The PIT formula is original opens + transfer ins - transfer
+   outs. Internal transfers cancel at overall segment level, so they cannot by
+   themselves explain a large segment-wide deficit.
+   Validate source population and segment filters before revising production SQL. */
+WITH dates AS (
+ SELECT TO_DATE('2026-08-01') AS start_dt, TO_DATE('2026-08-06') AS end_dt
+), financial_original_opens AS (
+ SELECT INC.PNC_LINE_OF_BUS_DC, INC.ACTR_COV_DC, INC.STD_COV_CTGY_DC,
+        COUNT(*) AS financial_rows,
+        COUNT(DISTINCT INC.LOSS_EXPOSURE_SK) AS exposure_count,
+        SUM(INC.CLMT_INC_DAY_ORIGL_OPEN_QTY) AS original_open_qty
+ FROM PPNCCWH.CWH_FINANCIALS.FC_FIN_INC_CLT_DAY INC
+ CROSS JOIN dates D
+ WHERE INC.FIN_PRCS_CYCLE_DT >= D.start_dt
+   AND INC.FIN_PRCS_CYCLE_DT < DATEADD(DAY,1,D.end_dt)
+   AND INC.PNC_LINE_OF_BUS_DC IN ('HOM','AUT')
+   AND INC.CLMT_INC_DAY_ORIGL_OPEN_QTY <> 0
+ GROUP BY 1,2,3
+), injury_original_opens AS (
+ SELECT COUNT(DISTINCT E.LOSS_EXPOSURE_SK) AS injury_original_open_exposures
+ FROM PPNCCWH.CWH_CLAIMS.CV_LOSS_EXPOSURE E CROSS JOIN dates D
+ WHERE E.XPO_ORIGL_OPEN_DT >= D.start_dt
+   AND E.XPO_ORIGL_OPEN_DT < DATEADD(DAY,1,D.end_dt)
+   AND E.CLM_GRP_LEV_5_DC IN ('BI','UMBI')
+   AND E.XPO_STAT_DC <> 'VOID'
+)
+SELECT 'FINANCIAL_BY_COVERAGE' AS CHECK_TYPE,
+       PNC_LINE_OF_BUS_DC, ACTR_COV_DC, STD_COV_CTGY_DC,
+       financial_rows, exposure_count, original_open_qty
+FROM financial_original_opens
+UNION ALL
+SELECT 'INJURY_EXPOSURE_OPENS', NULL,NULL,NULL,NULL,
+       injury_original_open_exposures,injury_original_open_exposures
+FROM injury_original_opens
+ORDER BY 1,2,3,4;
